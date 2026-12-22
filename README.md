@@ -14,6 +14,8 @@ Versioning: Semantic Versioning (SemVer) via git tags (e.g., `0.0.1`).
 composer require amitdugar/img-opt
 ```
 
+To upgrade from 0.2, follow the [upgrade steps](CHANGELOG.md#how-to-upgrade-from-02). Version 0.3 needs a CSS rule and new variants.
+
 ## Quick start (PHP)
 ```php
 use ImgOpt\Config;
