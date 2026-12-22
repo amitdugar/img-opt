@@ -8,6 +8,9 @@ use Symfony\Component\Filesystem\Filesystem;
 
 final class VariantCache
 {
+    /** Bump when the encoder's output changes, so variants made by older releases aren't reused. */
+    private const ENCODER_VERSION = 2;
+
     private string $cacheRoot;
     private string $baseRoot;
     private Filesystem $fs;
@@ -45,7 +48,7 @@ final class VariantCache
     {
         $mtime = @filemtime($source) ?: 0;
         $identity = $this->relativeIdentity($source);
-        $payload = implode('|', [$identity, $mtime, $width, strtolower($format), $quality]);
+        $payload = implode('|', [self::ENCODER_VERSION, $identity, $mtime, $width, strtolower($format), $quality]);
         return substr(sha1($payload), 0, 16);
     }
 
