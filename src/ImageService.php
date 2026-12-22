@@ -26,15 +26,17 @@ final class ImageService
 
     /**
      * Ensure a cached variant exists and return its path.
+     *
+     * @param bool $force Re-encode even if cached; the old file stays until the new one is ready
      */
-    public function ensureVariant(string $source, int $width, string $acceptHeader = '', ?string $forceFormat = null): string
+    public function ensureVariant(string $source, int $width, string $acceptHeader = '', ?string $forceFormat = null, bool $force = false): string
     {
         if ($this->isSvg($source)) {
             return $source;
         }
 
         [$target, $format, $quality, $safeWidth] = $this->resolveTarget($source, $width, $acceptHeader, $forceFormat);
-        if ($this->fs->exists($target)) {
+        if (!$force && $this->fs->exists($target)) {
             return $target;
         }
 
@@ -74,6 +76,22 @@ final class ImageService
     }
 
     /**
+     * Path the variant is (or would be) cached at. NEVER generates.
+     */
+    public function variantPath(string $source, int $width, string $acceptHeader = '', ?string $forceFormat = null): string
+    {
+        return $this->isSvg($source) ? $source : $this->resolveTarget($source, $width, $acceptHeader, $forceFormat)[0];
+    }
+
+    /**
+     * Width a variant really gets: the requested width, limited by max_width and the source size.
+     */
+    public function variantWidth(string $source, int $width): int
+    {
+        return $this->clampWidth($source, $width);
+    }
+
+    /**
      * Resolve the cache target for a source the exact same way generation does, so lookups and
      * writes always agree on the filename.
      *
@@ -82,6 +100,10 @@ final class ImageService
     private function resolveTarget(string $source, int $width, string $acceptHeader, ?string $forceFormat): array
     {
         $format = $forceFormat ? strtolower($forceFormat) : $this->capabilities->bestFormatForAccept($acceptHeader);
+        if (!$forceFormat && $format === 'jpeg') {
+            // No modern format was negotiated: a PNG source stays PNG, to keep its transparency.
+            $format = $this->legacyFormat($source);
+        }
         $format = $this->normalizeFormat($format, $source);
         $quality = $this->qualityFor($format);
         $safeWidth = $this->clampWidth($source, $width);
@@ -144,11 +166,10 @@ final class ImageService
     private function normalizeFormat(string $format, string $source): string
     {
         $fmt = strtolower($format);
-        $ext = strtolower(pathinfo($source, PATHINFO_EXTENSION));
         $allowed = ['avif', 'webp', 'jpeg', 'jpg', 'png'];
 
         if (!in_array($fmt, $allowed, true)) {
-            $fmt = ($ext === 'png') ? 'png' : 'jpeg';
+            $fmt = $this->legacyFormat($source);
         }
 
         // Fall back if not supported
@@ -156,7 +177,7 @@ final class ImageService
             $fmt = 'webp';
         }
         if ($fmt === 'webp' && !$this->capabilities->supports('WEBP')) {
-            $fmt = ($ext === 'png') ? 'png' : 'jpeg';
+            $fmt = $this->legacyFormat($source);
         }
 
         if ($fmt === 'jpg') {
@@ -164,6 +185,12 @@ final class ImageService
         }
 
         return $fmt;
+    }
+
+    /** Format every browser can show: PNG for PNG sources, JPEG for the rest. */
+    private function legacyFormat(string $source): string
+    {
+        return strtolower(pathinfo($source, PATHINFO_EXTENSION)) === 'png' ? 'png' : 'jpeg';
     }
 
     private function clampWidth(string $source, int $requested): int
@@ -175,7 +202,7 @@ final class ImageService
         }
 
         // Do not upscale
-        [$width] = @getimagesize($source) ?: [0];
+        [$width] = ImageSize::read($source);
         if ($width > 0 && $req > $width) {
             $req = $width;
         }

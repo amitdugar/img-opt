@@ -6,7 +6,7 @@ Reusable PHP helpers for image delivery and batch conversion with AVIF/WebP supp
 - CLI tool for one-time/bulk conversion
 - Cloudflare helper for /cdn-cgi/image URLs and dev fallback
 
-Namespace: `ImgOpt`. Dependencies: PHP 8.2+, `ext-imagick`, Symfony Console/Filesystem/Finder.
+Namespace: `ImgOpt`. Dependencies: PHP 8.4+, `ext-imagick`, Symfony Console/Filesystem/Finder.
 Versioning: Semantic Versioning (SemVer) via git tags (e.g., `0.0.1`).
 
 ## Install
@@ -72,15 +72,18 @@ echo $cf->img(
 
 ## CLI (bulk conversion)
 ```
-php bin/img-opt <folder> [--max-width N] [--q-avif N] [--q-webp N] [--formats avif,webp] [--force] [--dry-run] [--cache-dir DIR]
-php vendor/bin/img-opt <folder> [--max-width N] [--q-avif N] [--q-webp N] [--formats avif,webp] [--force] [--dry-run] [--cache-dir DIR]
+php bin/img-opt <folder> [--max-width N] [--q-avif N] [--q-webp N] [--formats avif,webp,jpeg,png] [--force] [--dry-run] [--cache-dir DIR] [--public-root DIR]
+php vendor/bin/img-opt <folder> [--max-width N] [--q-avif N] [--q-webp N] [--formats avif,webp,jpeg,png] [--force] [--dry-run] [--cache-dir DIR] [--public-root DIR]
 ```
 - Converts PNG/JPG recursively, writing AVIF/WebP variants into `cache-dir` (defaults to `<folder>/_imgcache`).
+- Set `--public-root` (and the same `--cache-dir` and quality values) to what your app uses, so the app finds the variants: `img-opt public/img --public-root public --cache-dir public/_imgcache --max-width 1080`. Each run warms one width.
+- Exits non-zero if any file fails, and lists the first 10 errors.
 - Skips fresh outputs unless `--force` is set. Use `--dry-run` to preview.
 
 ## Design notes
 - AVIF/WebP capability is auto-detected from Imagick. If AVIF is missing, it falls back to WebP → JPEG/PNG, and if the `Accept` header is empty it still prefers AVIF/WebP when available.
 - Cache keys include the source path + mtime + width + format + quality, so updates to the original regenerate variants.
+- EXIF rotation is applied and metadata is stripped; RGB colour profiles are kept. Transparent images are placed on white when converted to JPEG.
 - Width requests are clamped to avoid upscaling and can be capped via `max_width`.
 - Minimal, maintained dependencies: Symfony Console/Filesystem/Finder; image work uses `ext-imagick`.
 

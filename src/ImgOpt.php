@@ -36,6 +36,7 @@ final class ImgOpt
     /**
      * Build an image tag using Cloudflare when enabled, otherwise local variants.
      *
+     * @param string $sourcePath Web path (/img/a.jpg) or absolute path under the public root
      * @param int[] $widths
      * @param array<string,string> $imgAttributes
      */
@@ -63,17 +64,13 @@ final class ImgOpt
             return $path;
         }
 
+        // Check the public root first: absolute filesystem paths start with a slash as well.
+        if ($this->isUnderPublicPath($path)) {
+            return substr($path, strlen($this->publicPath));
+        }
+
         if ($path[0] === '/') {
             return $path;
-        }
-
-        $publicRoot = $this->publicPath . '/';
-        if (str_starts_with($path, $publicRoot)) {
-            return '/' . ltrim(substr($path, strlen($publicRoot)), '/');
-        }
-
-        if (str_starts_with($path, $this->publicPath)) {
-            return '/' . ltrim(substr($path, strlen($this->publicPath)), '/');
         }
 
         return null;
@@ -89,10 +86,15 @@ final class ImgOpt
             return $path;
         }
 
-        if ($path[0] === '/') {
+        if ($path[0] === '/' && !$this->isUnderPublicPath($path)) {
             return $this->publicPath . $path;
         }
 
         return $path;
+    }
+
+    private function isUnderPublicPath(string $path): bool
+    {
+        return $this->publicPath !== '' && str_starts_with($path, $this->publicPath . '/');
     }
 }

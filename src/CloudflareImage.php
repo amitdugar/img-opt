@@ -77,7 +77,7 @@ final class CloudflareImage
         if ($maxWidth !== null) {
             $default = min($default, $maxWidth);
             if ($widths) {
-                $widths = array_values(array_filter($widths, fn ($w) => $w <= $maxWidth));
+                $widths = array_values(array_unique(array_map(fn ($w) => min((int) $w, $maxWidth), $widths)));
             }
         }
 
@@ -85,7 +85,7 @@ final class CloudflareImage
             return $this->renderLocalPicture($path, $attrs, $srcW, $srcH, $default);
         }
 
-        $src = $this->url($path, ['width' => $default]);
+        $src = htmlspecialchars($this->url($path, ['width' => $default]), ENT_QUOTES);
 
         $srcset = '';
         if (!empty($widths)) {
@@ -160,10 +160,12 @@ HTML;
             $sources .= '    <source srcset="' . htmlspecialchars($webpWeb, ENT_QUOTES) . "\" type=\"image/webp\">\n";
         }
 
+        $srcEscaped = htmlspecialchars($srcPath, ENT_QUOTES);
+
         return <<<HTML
 <picture>
-{$sources}    <source srcset="{$srcPath}" type="{$origMime}">
-    <img src="{$srcPath}"{$attrStr} width="{$outW}" height="{$outH}">
+{$sources}    <source srcset="{$srcEscaped}" type="{$origMime}">
+    <img src="{$srcEscaped}"{$attrStr} width="{$outW}" height="{$outH}">
 </picture>
 HTML;
     }
@@ -175,7 +177,7 @@ HTML;
             if ($k === 'class' && is_array($v)) {
                 $v = implode(' ', $v);
             }
-            $attrStr .= ' ' . $k . '="' . htmlspecialchars((string) $v, ENT_QUOTES) . '"';
+            $attrStr .= ' ' . htmlspecialchars((string) $k, ENT_QUOTES) . '="' . htmlspecialchars((string) $v, ENT_QUOTES) . '"';
         }
         return $attrStr;
     }
@@ -214,7 +216,8 @@ HTML;
         }
 
         $local = $this->mapToLocal($path);
-        $key = $local ?: $path;
+        // The suffix retires entries cached before EXIF orientation was taken into account.
+        $key = ($local ?: $path) . '#v2';
 
         $cache = $this->loadCache();
 
@@ -233,11 +236,7 @@ HTML;
         $w = $h = null;
         $mt = 0;
         if ($local) {
-            $info = @getimagesize($local);
-            if (is_array($info) && isset($info[0], $info[1])) {
-                $w = (int) $info[0];
-                $h = (int) $info[1];
-            }
+            [$w, $h] = array_map(static fn (int $n): ?int => $n ?: null, ImageSize::read($local));
             $mt = @filemtime($local) ?: 0;
         }
 

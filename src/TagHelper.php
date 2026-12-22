@@ -26,7 +26,7 @@ final class TagHelper
         $sourceWeb = $this->service->publicPath($sourcePath);
         if ($this->isSvg($sourcePath)) {
             $attrString = $this->attributes(array_merge([
-                'src' => $this->escape($sourceWeb),
+                'src' => $sourceWeb,
                 'loading' => 'lazy',
             ], $imgAttributes));
 
@@ -41,13 +41,13 @@ final class TagHelper
         if ($acceptsAvif && $this->service->supportsFormat('avif')) {
             $srcset = $this->buildSrcset($sourcePath, $uniqueWidths, 'avif');
             if ($srcset !== '') {
-                $sources[] = sprintf('<source srcset="%s" type="image/avif">', $srcset);
+                $sources[] = sprintf('<source srcset="%s" type="image/avif">', $this->escape($srcset));
             }
         }
         if ($acceptsWebp && $this->service->supportsFormat('webp')) {
             $srcset = $this->buildSrcset($sourcePath, $uniqueWidths, 'webp');
             if ($srcset !== '') {
-                $sources[] = sprintf('<source srcset="%s" type="image/webp">', $srcset);
+                $sources[] = sprintf('<source srcset="%s" type="image/webp">', $this->escape($srcset));
             }
         }
 
@@ -55,13 +55,13 @@ final class TagHelper
         $fallbackSrcset = $this->buildSrcset($sourcePath, $uniqueWidths, $fallbackFormat);
         $fallbackWidth = $uniqueWidths ? end($uniqueWidths) : 0;
         $fallback = $fallbackWidth > 0
-            ? $this->escape($this->service->ensureUrl($sourcePath, $fallbackWidth, '', $fallbackFormat))
-            : $this->escape($sourceWeb);
+            ? $this->service->ensureUrl($sourcePath, $fallbackWidth, '', $fallbackFormat)
+            : $sourceWeb;
 
         $attrString = $this->attributes(array_merge([
             'srcset' => $fallbackSrcset,
             'sizes'  => $sizes,
-            'src'    => $fallback ? explode(' ', $fallback)[0] : $this->escape($sourceWeb),
+            'src'    => $fallback,
             'loading' => 'lazy',
         ], $imgAttributes));
 
@@ -88,18 +88,22 @@ final class TagHelper
     }
 
     /**
+     * Unescaped srcset. Each entry states the variant's real width, so widths above the source
+     * size collapse into one entry instead of claiming a resolution the file doesn't have.
+     *
      * @param int[] $widths
      */
     private function buildSrcset(string $sourcePath, array $widths, string $format): string
     {
-        if (empty($widths)) {
-            return '';
-        }
+        $actualWidths = array_unique(array_map(
+            fn (int $w): int => $this->service->variantWidth($sourcePath, $w),
+            array_filter($widths, static fn (int $w): bool => $w > 0),
+        ));
 
         $srcsetParts = [];
-        foreach ($widths as $w) {
+        foreach ($actualWidths as $w) {
             $url = $this->service->ensureUrl($sourcePath, $w, '', $format);
-            $srcsetParts[] = $this->escape($url) . ' ' . $w . 'w';
+            $srcsetParts[] = $url . ' ' . $w . 'w';
         }
 
         return implode(', ', $srcsetParts);
