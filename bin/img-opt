@@ -3,6 +3,7 @@
 
 declare(strict_types=1);
 
+use Composer\InstalledVersions;
 use ImgOpt\Console\ImgOptCommand;
 use Symfony\Component\Console\Application;
 
@@ -27,7 +28,7 @@ if ($autoload === null) {
 
 require $autoload;
 
-$app = new Application('img-opt', '1.0.0');
+$app = new Application('img-opt', InstalledVersions::getPrettyVersion('amitdugar/img-opt') ?? 'dev');
 
 $command = new ImgOptCommand();
 // Symfony 7.4+ renamed Application::add() to addCommand(); add() is removed in 8.0.

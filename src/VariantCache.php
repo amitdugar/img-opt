@@ -44,6 +44,38 @@ final class VariantCache
         }
     }
 
+    /**
+     * Cached variants that no longer belong to any of the given sources, because the source was
+     * changed or deleted, or an older release made them. Other files are never listed.
+     *
+     * @param iterable<string> $sources Every image variants may have been made from
+     *
+     * @return list<string>
+     */
+    public function stale(iterable $sources): array
+    {
+        $byName = [];
+        foreach ($sources as $source) {
+            $byName[$this->readableName($source)][] = $source;
+        }
+
+        $stale = [];
+        foreach (is_dir($this->cacheRoot) ? scandir($this->cacheRoot) : [] as $file) {
+            if (!preg_match('/^(.+)-w(\d+)-q(\d+)-[0-9a-f]{16}\.(avif|webp|jpeg|png)$/', $file, $m)) {
+                continue;
+            }
+            $path = $this->cacheRoot . '/' . $file;
+            foreach ($byName[$m[1]] ?? [] as $source) {
+                if ($this->getPath($source, (int) $m[2], $m[4], (int) $m[3]) === $path) {
+                    continue 2;
+                }
+            }
+            $stale[] = $path;
+        }
+
+        return $stale;
+    }
+
     private function hash(string $source, int $width, string $format, int $quality): string
     {
         $mtime = @filemtime($source) ?: 0;

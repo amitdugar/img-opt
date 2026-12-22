@@ -8,6 +8,7 @@ use ImgOpt\Capabilities;
 use ImgOpt\Config;
 use ImgOpt\ImageProcessor;
 use ImgOpt\ImageService;
+use ImgOpt\VariantCache;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputArgument;
@@ -15,6 +16,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 use Symfony\Component\Finder\Finder;
 
@@ -22,7 +24,7 @@ use Symfony\Component\Finder\Finder;
 final class ImgOptCommand extends Command
 {
     private const LABELS = ['avif' => 'AVIF', 'webp' => 'WebP', 'jpeg' => 'JPEG', 'png' => 'PNG'];
-    private const FORMATS = ['avif', 'webp', 'jpeg', 'png'];
+    private const FORMATS = ['avif', 'webp', 'jpeg', 'png', 'original'];
 
     protected function configure(): void
     {
@@ -30,14 +32,18 @@ final class ImgOptCommand extends Command
             ->setName('img-opt')
             ->setDescription('Batch convert PNG/JPG to AVIF + WebP with freshness checks.')
             ->addArgument('folder', InputArgument::REQUIRED, 'Folder to scan')
-            ->addOption('max-width', null, InputOption::VALUE_REQUIRED, 'Resize down to width (0 keep original)', '0')
+            ->addOption('max-width', null, InputOption::VALUE_REQUIRED, 'Never make variants wider than this (0 = no limit)', '0')
+            ->addOption('widths', null, InputOption::VALUE_REQUIRED, 'Comma list of widths to make, e.g. 480,768,1080 (default: one variant at max-width)', '')
             ->addOption('q-avif', null, InputOption::VALUE_REQUIRED, 'AVIF quality', '42')
             ->addOption('q-webp', null, InputOption::VALUE_REQUIRED, 'WebP quality', '80')
-            ->addOption('formats', null, InputOption::VALUE_REQUIRED, 'Comma list: avif,webp,jpeg,png', 'avif,webp')
+            ->addOption('q-jpeg', null, InputOption::VALUE_REQUIRED, 'JPEG quality', '82')
+            ->addOption('formats', null, InputOption::VALUE_REQUIRED, 'Comma list: avif,webp,jpeg,png, or original for the format of each source', 'avif,webp')
             ->addOption('force', 'f', InputOption::VALUE_NONE, 'Re-encode even if outputs are fresh')
             ->addOption('dry-run', 'd', InputOption::VALUE_NONE, 'Show actions without writing files')
             ->addOption('cache-dir', null, InputOption::VALUE_REQUIRED, 'Cache/output directory (default: <folder>/_imgcache)', '')
             ->addOption('public-root', null, InputOption::VALUE_REQUIRED, 'Public root the app is configured with, so it finds these variants (default: <folder>)', '')
+            ->addOption('max-pixels', null, InputOption::VALUE_REQUIRED, 'Refuse larger images (0 = no limit)', (string) Config::DEFAULT_MAX_PIXELS)
+            ->addOption('prune', null, InputOption::VALUE_NONE, 'Only delete cached variants whose source under the public root changed or is gone')
         ;
     }
 
@@ -48,6 +54,7 @@ final class ImgOptCommand extends Command
         $maxWidth = (int) $input->getOption('max-width');
         $qAvif = (int) $input->getOption('q-avif');
         $qWebp = (int) $input->getOption('q-webp');
+        $qJpeg = (int) $input->getOption('q-jpeg');
         $formats = $this->parseFormats((string) $input->getOption('formats'));
         $force = (bool) $input->getOption('force');
         $dryRun = (bool) $input->getOption('dry-run');
@@ -64,6 +71,13 @@ final class ImgOptCommand extends Command
             return Command::INVALID;
         }
 
+        $widths = array_filter(array_map('trim', explode(',', (string) $input->getOption('widths'))), static fn (string $w): bool => $w !== '');
+        if (array_filter($widths, static fn (string $w): bool => !ctype_digit($w) || (int) $w === 0) !== []) {
+            $io->error('Invalid --widths value. Use a comma list of positive numbers, such as 480,768,1080');
+            return Command::INVALID;
+        }
+        $widths = $widths === [] ? [max(0, $maxWidth)] : array_map('intval', $widths);
+
         // Made absolute without resolving symlinks, because the app doesn't resolve them either
         // and variant names depend on the source path relative to the public root.
         $cwd = getcwd() ?: '/';
@@ -75,6 +89,10 @@ final class ImgOptCommand extends Command
             return Command::INVALID;
         }
         $cacheDir = $cacheDir === '' ? $folder . '/_imgcache' : Path::makeAbsolute($cacheDir, $cwd);
+
+        if ($input->getOption('prune')) {
+            return $this->prune($io, $publicRoot, $cacheDir, $dryRun);
+        }
 
         $caps = new Capabilities();
         $supportedFormats = array_filter($formats, fn (string $fmt): bool => $this->isAllowed($fmt, $caps));
@@ -90,7 +108,8 @@ final class ImgOptCommand extends Command
             'cache_root' => $cacheDir,
             'public_root' => $publicRoot,
             'max_width' => $maxWidth,
-            'quality' => ['avif' => $qAvif, 'webp' => $qWebp],
+            'quality' => ['avif' => $qAvif, 'webp' => $qWebp, 'jpeg' => $qJpeg],
+            'max_pixels' => (int) $input->getOption('max-pixels'),
         ]);
         // Go through the service, so names and widths always match what the app looks up.
         $service = new ImageService($config, $caps, null, new ImageProcessor($config, $caps));
@@ -105,7 +124,7 @@ final class ImgOptCommand extends Command
             ->filter(static fn (\SplFileInfo $file): bool => !Path::isBasePath($cacheDir, $file->getPathname()));
 
         $total = $finder->count();
-        $created = array_fill_keys($supportedFormats, 0);
+        $created = array_fill_keys(array_diff($supportedFormats, ['original']), 0);
         $skipped = 0;
         $bad = 0;
         $errors = [];
@@ -120,25 +139,28 @@ final class ImgOptCommand extends Command
                 continue;
             }
 
-            foreach ($supportedFormats as $fmt) {
-                // The name includes the source mtime, so an existing file is always fresh.
-                $targetPath = $service->variantPath($src, $maxWidth, '', $fmt);
-                if (!$force && is_file($targetPath)) {
-                    $skipped++;
-                    continue;
+            if ($dryRun) {
+                foreach ($service->variantPaths($src, $widths, $supportedFormats) as $paths) {
+                    foreach ($paths as $path) {
+                        if (!$force && is_file($path)) {
+                            $skipped++;
+                        } else {
+                            $fmt = pathinfo($path, PATHINFO_EXTENSION);
+                            $created[$fmt] = ($created[$fmt] ?? 0) + 1;
+                        }
+                    }
                 }
+                continue;
+            }
 
-                if ($dryRun) {
-                    $created[$fmt]++;
-                    continue;
-                }
-
-                try {
-                    $service->ensureVariant($src, $maxWidth, '', $fmt, $force);
-                    $created[$fmt]++;
-                } catch (\Throwable $e) {
+            foreach ($service->ensureVariants($src, $widths, $supportedFormats, $force) as $variant) {
+                if ($variant['error'] !== null) {
                     $bad++;
-                    $errors[] = sprintf('%s (%s): %s', $src, $fmt, $e->getMessage());
+                    $errors[] = sprintf('%s (%s, %dw): %s', $src, $variant['format'], $variant['width'], $variant['error']->getMessage());
+                } elseif ($variant['created']) {
+                    $created[$variant['format']] = ($created[$variant['format']] ?? 0) + 1;
+                } else {
+                    $skipped++;
                 }
             }
         }
@@ -166,6 +188,28 @@ final class ImgOptCommand extends Command
         return $bad > 0 ? Command::FAILURE : Command::SUCCESS;
     }
 
+    private function prune(SymfonyStyle $io, string $publicRoot, string $cacheDir, bool $dryRun): int
+    {
+        // Links are followed, because a variant may belong to an image behind one (public/storage).
+        $finder = (new Finder())->files()->in($publicRoot)->followLinks()->ignoreUnreadableDirs()
+            ->name('/\.(png|jpe?g|webp|avif|gif|heic|heif|tiff?|bmp)$/i')
+            ->filter(static fn (\SplFileInfo $file): bool => !Path::isBasePath($cacheDir, $file->getPathname()));
+        $sources = (static function () use ($finder): \Generator {
+            foreach ($finder as $file) {
+                yield $file->getPathname();
+            }
+        })();
+
+        $stale = (new VariantCache($cacheDir, null, $publicRoot))->stale($sources);
+        $bytes = array_sum(array_map(static fn (string $path): int => (int) @filesize($path), $stale));
+        if (!$dryRun) {
+            (new Filesystem())->remove($stale);
+        }
+        $io->success(sprintf('%s %d stale variants (%.1f MB) in %s', $dryRun ? 'Would delete' : 'Deleted', count($stale), $bytes / 1e6, $cacheDir));
+
+        return Command::SUCCESS;
+    }
+
     /** @return list<string> */
     private function parseFormats(string $list): array
     {
@@ -177,6 +221,6 @@ final class ImgOptCommand extends Command
 
     private function isAllowed(string $fmt, Capabilities $caps): bool
     {
-        return in_array($fmt, ['jpeg', 'png'], true) ? $caps->isImagickAvailable() : $caps->supports($fmt);
+        return in_array($fmt, ['jpeg', 'png', 'original'], true) ? $caps->isImagickAvailable() : $caps->supports($fmt);
     }
 }

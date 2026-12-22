@@ -1,0 +1,7 @@
+/.github export-ignore
+/tests export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/.hgignore export-ignore
+/.hgtags export-ignore
+/phpunit.xml.dist export-ignore

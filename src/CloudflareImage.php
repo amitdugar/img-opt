@@ -17,6 +17,8 @@ final class CloudflareImage
     private string $cacheFile;
     private int $defaultQuality;
     private bool $enabled;
+    /** @var array<string,array{w:?int,h:?int,mtime:int}>|null Size cache, read once per instance */
+    private ?array $sizes = null;
 
     public function __construct(string $publicPath, ?string $cacheFile = null, int $defaultQuality = 85, bool $enabled = true)
     {
@@ -201,7 +203,7 @@ HTML;
             return null;
         }
 
-        if (strpos($real, $root) !== 0) {
+        if (!str_starts_with($real, $root . '/')) {
             return null;
         }
 
@@ -216,34 +218,24 @@ HTML;
         }
 
         $local = $this->mapToLocal($path);
+        if ($local === null) {
+            // Not stored: made-up paths would make the cache file grow without limit.
+            return [null, null];
+        }
+
         // The suffix retires entries cached before EXIF orientation was taken into account.
-        $key = ($local ?: $path) . '#v2';
+        $key = $local . '#v2';
+        $mtime = @filemtime($local) ?: 0;
+        $this->sizes ??= $this->loadCache();
 
-        $cache = $this->loadCache();
-
-        if (isset($cache[$key])) {
-            $entry = $cache[$key];
-            if ($local) {
-                $mt = @filemtime($local) ?: 0;
-                if (($entry['mtime'] ?? -1) === $mt) {
-                    return [$entry['w'] ?? null, $entry['h'] ?? null];
-                }
-            } else {
-                return [$entry['w'] ?? null, $entry['h'] ?? null];
-            }
-        }
-
-        $w = $h = null;
-        $mt = 0;
-        if ($local) {
+        if (($this->sizes[$key]['mtime'] ?? -1) !== $mtime) {
             [$w, $h] = array_map(static fn (int $n): ?int => $n ?: null, ImageSize::read($local));
-            $mt = @filemtime($local) ?: 0;
+            // Merge into the current file, so that sizes other requests added are kept.
+            $this->sizes = [$key => ['w' => $w, 'h' => $h, 'mtime' => $mtime]] + $this->loadCache();
+            $this->saveCache($this->sizes);
         }
 
-        $cache[$key] = ['w' => $w, 'h' => $h, 'mtime' => $mt];
-        $this->saveCache($cache);
-
-        return [$w, $h];
+        return [$this->sizes[$key]['w'] ?? null, $this->sizes[$key]['h'] ?? null];
     }
 
     /** Load JSON cache with shared lock. */

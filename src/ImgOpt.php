@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ImgOpt;
 
+use Symfony\Component\Filesystem\Path;
+
 final class ImgOpt
 {
     private ImageService $service;
@@ -54,6 +56,16 @@ final class ImgOpt
         return $this->helper->picture($localPath, $widths, $acceptHeader, $sizes, $imgAttributes);
     }
 
+    /**
+     * Generate the variants that picture() queued (`defer_generation`). Call it from cron.
+     *
+     * @return array{done:int,failed:int} Number of images
+     */
+    public function generatePending(int $limit = 50): array
+    {
+        return $this->service->generatePending($limit);
+    }
+
     private function toWebPath(string $path): ?string
     {
         if ($path === '') {
@@ -86,11 +98,12 @@ final class ImgOpt
             return $path;
         }
 
-        if ($path[0] === '/' && !$this->isUnderPublicPath($path)) {
-            return $this->publicPath . $path;
+        $local = Path::canonicalize($this->isUnderPublicPath($path) ? $path : $this->publicPath . '/' . ltrim($path, '/'));
+        if (!Path::isBasePath($this->publicPath, $local)) {
+            throw new \InvalidArgumentException(sprintf('Image path leaves the public root: %s', $path));
         }
 
-        return $path;
+        return $local;
     }
 
     private function isUnderPublicPath(string $path): bool

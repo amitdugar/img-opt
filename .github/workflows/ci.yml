@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   php:
     runs-on: ubuntu-latest
@@ -31,6 +34,7 @@ jobs:
 
   packagist:
     needs: [php]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     env:
       PACKAGIST_USERNAME: amitdugar
