@@ -88,7 +88,7 @@ final class ImageProcessor
     /** Decode the first frame, after checking the file type and size. */
     private function load(string $source): Imagick
     {
-        if (!is_file($source)) {
+        if (str_contains($source, '://') || !is_file($source)) {
             throw new \RuntimeException(sprintf('Image not found: %s', $source));
         }
         $decoder = ImageSize::decoder($source);
@@ -100,15 +100,14 @@ final class ImageProcessor
         $data = (string) file_get_contents($source);
 
         if ($this->config->maxPixels > 0) {
-            [$width, $height] = ImageSize::read($source);
-            if ($width === 0) {
-                // PHP can't measure every format, HEIC for example.
-                $header = new Imagick();
-                $header->setFilename($decoder . ':image[0]');
-                $header->pingImageBlob($data);
-                [$width, $height] = [$header->getImageWidth(), $header->getImageHeight()];
-                $header->clear();
-            }
+            // Ask the decoder that does the work. File headers can claim a smaller size.
+            $header = new Imagick();
+            $header->setFilename($decoder . ':image[0]');
+            $header->pingImageBlob($data);
+            $page = $header->getImagePage();
+            $width = max($header->getImageWidth(), $page['width']);
+            $height = max($header->getImageHeight(), $page['height']);
+            $header->clear();
             if ($width * $height > $this->config->maxPixels) {
                 throw new \RuntimeException(sprintf('Image is %dx%d, over the max_pixels limit of %d: %s', $width, $height, $this->config->maxPixels, $source));
             }

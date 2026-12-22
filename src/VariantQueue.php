@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ImgOpt;
 
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * File-based list of images whose variants still have to be generated.
@@ -36,6 +37,7 @@ final class VariantQueue
      */
     public function push(string $source, array $widths, array $formats): void
     {
+        $source = Path::canonicalize($source);
         $relative = $this->baseRoot !== '' && str_starts_with($source, $this->baseRoot . '/');
         $job = json_encode([
             'source' => $relative ? substr($source, strlen($this->baseRoot) + 1) : $source,

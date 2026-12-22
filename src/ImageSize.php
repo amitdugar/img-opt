@@ -18,6 +18,10 @@ final class ImageSize
      */
     public static function read(string $path): array
     {
+        if (!self::isLocalFile($path)) {
+            return [0, 0];
+        }
+
         $info = [];
         $size = @getimagesize($path, $info);
         if ($size === false) {
@@ -38,6 +42,10 @@ final class ImageSize
      */
     public static function decoder(string $path): ?string
     {
+        if (!self::isLocalFile($path)) {
+            return null;
+        }
+
         $head = (string) @file_get_contents($path, false, null, 0, 12);
 
         return match (true) {
@@ -54,6 +62,12 @@ final class ImageSize
             },
             default => null,
         };
+    }
+
+    /** PHP file functions open URLs too, so any "scheme://" path is refused before they see it. */
+    private static function isLocalFile(string $path): bool
+    {
+        return !str_contains($path, '://') && is_file($path);
     }
 
     /** Orientation tag (0x0112) from the first IFD of an EXIF segment, or 1 when absent. */

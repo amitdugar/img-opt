@@ -81,4 +81,60 @@ final class SecurityTest extends ImageTestCase
     {
         self::assertFileExists($this->service()->ensureVariant($this->image($name), 100, '', 'jpeg'));
     }
+
+    public function testPixelLimitUsesTheSizeTheDecoderSees(): void
+    {
+        // The GIF header claims 1x1, but its only frame is 200x200.
+        $path = $this->image('liar.gif', 200, 200);
+        $gif = (string) file_get_contents($path);
+        file_put_contents($path, substr_replace($gif, pack('vv', 1, 1), 6, 4));
+        $service = new ImageService($this->config(['max_pixels' => 1000]));
+
+        $this->expectExceptionMessage('max_pixels');
+        $service->ensureVariant($path, 100, '', 'png');
+    }
+
+    #[TestWith(['http'])]
+    #[TestWith(['ftp'])]
+    public function testNoServiceMethodOpensAUrl(string $scheme): void
+    {
+        stream_wrapper_unregister($scheme);
+        stream_wrapper_register($scheme, RecordingStream::class);
+        RecordingStream::$opened = [];
+        try {
+            $url = $scheme . '://internal.test/a.jpg';
+            $service = $this->service();
+            self::assertSame($url, $service->ensureVariant($url, 100));
+            self::assertSame($url, $service->ensureUrl($url, 100));
+            self::assertSame($url, $service->warmedUrl($url, 100));
+            self::assertSame($url, $service->variantPath($url, 100));
+            $service->variantPaths($url, [100], ['jpeg']);
+            $service->variantWidth($url, 100);
+            $service->ensureVariants($url, [100], ['jpeg']);
+            $service->enqueue($url, [100], ['jpeg']);
+        } finally {
+            stream_wrapper_restore($scheme);
+        }
+
+        self::assertSame([], RecordingStream::$opened);
+    }
+
+    public function testPublicRootWithDotSegmentsDoesNotLeakIntoUrls(): void
+    {
+        $this->image('photo.jpg');
+        $root = $this->public . '/../public';
+        $config = \ImgOpt\Config::fromArray(['cache_root' => $root . '/_c', 'public_root' => $root]);
+        $imgOpt = ImgOpt::fromConfig($config, $root);
+
+        foreach (['/img/photo.jpg', $root . '/img/photo.jpg', $this->public . '/img/photo.jpg'] as $path) {
+            $html = $imgOpt->picture($path, [100], 'image/none');
+            self::assertStringNotContainsString(dirname($this->public), $html);
+            self::assertStringContainsString('src="/_c/', $html);
+        }
+
+        // Direct service use, with either spelling of the path.
+        $service = new ImageService($config);
+        self::assertSame('/img/a.svg', $service->publicPath($root . '/img/a.svg'));
+        self::assertSame('/img/a.svg', $service->publicPath($this->public . '/img/a.svg'));
+    }
 }
