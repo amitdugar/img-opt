@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ImgOpt\Tests;
 
 use Imagick;
+use ImgOpt\ImageSize;
 use PHPUnit\Framework\Attributes\TestWith;
 
 final class ImageServiceTest extends ImageTestCase
@@ -58,6 +59,16 @@ final class ImageServiceTest extends ImageTestCase
         $png = $this->service()->ensureVariant($source, 100, '', 'png');
         self::assertStringContainsString('iCCP', (string) file_get_contents($png));
         self::assertSame([], (new Imagick($png))->getImageProperties('exif:*'));
+    }
+
+    #[TestWith(['photo.jpg'])]
+    #[TestWith(['photo.png'])]
+    public function testFileContentsMatchTheExtension(string $name): void
+    {
+        foreach ($this->service()->ensureVariants($this->image($name), [100, 200], ['avif', 'webp', 'jpeg', 'png']) as $variant) {
+            self::assertNull($variant['error']);
+            self::assertSame(pathinfo($variant['path'], PATHINFO_EXTENSION), ImageSize::decoder($variant['path']));
+        }
     }
 
     public function testNoTemporaryFilesAreLeftBehind(): void

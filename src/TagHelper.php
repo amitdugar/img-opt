@@ -16,67 +16,128 @@ final class TagHelper
     /**
      * Build a <picture> tag with srcset for the given widths.
      *
+     * With `defer_generation` on, this never encodes anything: a format is only offered once all
+     * its widths are cached, the original is served until then, and missing variants are queued.
+     *
      * @param int[] $widths
-     * @param array<string,string> $imgAttributes
+     * @param array<string,string|int> $imgAttributes Override or extend the <img> attributes
      */
     public function picture(string $sourcePath, array $widths, string $acceptHeader = '', string $sizes = '100vw', array $imgAttributes = []): string
     {
-        $uniqueWidths = array_values(array_unique(array_map('intval', $widths)));
-        sort($uniqueWidths);
-        $sourceWeb = $this->service->publicPath($sourcePath);
-        if ($this->isSvg($sourcePath)) {
-            $attrString = $this->attributes(array_merge([
-                'src' => $sourceWeb,
-                'loading' => 'lazy',
-            ], $imgAttributes));
-
-            return sprintf('<img %s>', $attrString);
+        $sourceUrl = $this->service->publicPath($sourcePath);
+        if ($this->service->isPassthrough($sourcePath)) {
+            return sprintf('<img %s>', $this->attributes($imgAttributes + ['src' => $sourceUrl, 'loading' => 'lazy']));
         }
+
+        $widths = array_values(array_unique(array_filter(array_map('intval', $widths), static fn (int $w): bool => $w > 0)));
+        sort($widths);
 
         $accept = strtolower($acceptHeader);
-        $acceptsAvif = $accept === '' || str_contains($accept, 'image/avif');
-        $acceptsWebp = $accept === '' || str_contains($accept, 'image/webp');
+        $modern = array_filter(
+            ['avif', 'webp'],
+            fn (string $format): bool => ($accept === '' || str_contains($accept, 'image/' . $format)) && $this->service->supportsFormat($format),
+        );
+        $fallback = $this->service->originalFormat($sourcePath);
 
-        $sources = [];
-        if ($acceptsAvif && $this->service->supportsFormat('avif')) {
-            $srcset = $this->buildSrcset($sourcePath, $uniqueWidths, 'avif');
-            if ($srcset !== '') {
-                $sources[] = sprintf('<source srcset="%s" type="image/avif">', $this->escape($srcset));
+        $srcsets = $widths === [] ? [] : $this->srcsets($sourcePath, $widths, array_values(array_unique([...$modern, $fallback])));
+
+        $sources = '';
+        foreach ($modern as $format) {
+            if (isset($srcsets[$format])) {
+                $sources .= sprintf('<source srcset="%s"%s type="image/%s">', $this->escape($this->srcset($srcsets[$format])), $this->sizes($sizes), $format);
             }
         }
-        if ($acceptsWebp && $this->service->supportsFormat('webp')) {
-            $srcset = $this->buildSrcset($sourcePath, $uniqueWidths, 'webp');
-            if ($srcset !== '') {
-                $sources[] = sprintf('<source srcset="%s" type="image/webp">', $this->escape($srcset));
-            }
-        }
 
-        $fallbackFormat = $this->fallbackFormat($sourcePath);
-        $fallbackSrcset = $this->buildSrcset($sourcePath, $uniqueWidths, $fallbackFormat);
-        $fallbackWidth = $uniqueWidths ? end($uniqueWidths) : 0;
-        $fallback = $fallbackWidth > 0
-            ? $this->service->ensureUrl($sourcePath, $fallbackWidth, '', $fallbackFormat)
-            : $sourceWeb;
-
-        $attrString = $this->attributes(array_merge([
-            'srcset' => $fallbackSrcset,
-            'sizes'  => $sizes,
-            'src'    => $fallback,
+        $urls = $srcsets[$fallback] ?? [];
+        $defaults = [
+            'srcset' => $this->srcset($urls),
+            'sizes' => $urls === [] ? '' : $sizes,
+            'src' => $urls === [] ? $sourceUrl : end($urls),
             'loading' => 'lazy',
-        ], $imgAttributes));
+        ];
+        if (!isset($imgAttributes['width']) && !isset($imgAttributes['height'])) {
+            $defaults += $this->dimensions($sourcePath, $widths);
+        }
 
-        $sourceMarkup = $sources ? implode('', $sources) : '';
-        return sprintf('<picture>%s<img %s></picture>', $sourceMarkup, $attrString);
+        return sprintf('<picture>%s<img %s></picture>', $sources, $this->attributes(array_merge($defaults, $imgAttributes)));
     }
 
+    /**
+     * URLs per format and real width, holding only formats for which every width is available.
+     *
+     * @param int[] $widths
+     * @param string[] $formats
+     *
+     * @return array<string,array<int,string>>
+     */
+    private function srcsets(string $sourcePath, array $widths, array $formats): array
+    {
+        if (!$this->service->isDeferred()) {
+            foreach ($this->service->ensureVariants($sourcePath, $widths, $formats) as $variant) {
+                if ($variant['error'] !== null) {
+                    // One broken upload must not take down the page: the original is served instead.
+                    error_log(sprintf('img-opt: %s: %s', $sourcePath, $variant['error']->getMessage()));
+                    break;
+                }
+            }
+        }
+
+        $srcsets = [];
+        $missing = [];
+        foreach ($this->service->variantPaths($sourcePath, $widths, $formats) as $format => $paths) {
+            if (array_filter($paths, is_file(...)) === $paths) {
+                $srcsets[$format] = array_map($this->service->publicPath(...), $paths);
+            } else {
+                $missing[] = $format;
+            }
+        }
+        if ($missing !== [] && $this->service->isDeferred()) {
+            $this->service->enqueue($sourcePath, $widths, $missing);
+        }
+
+        return $srcsets;
+    }
+
+    /** @param array<int,string> $urls Keyed by width */
+    private function srcset(array $urls): string
+    {
+        return implode(', ', array_map(static fn (int $w, string $url): string => $url . ' ' . $w . 'w', array_keys($urls), $urls));
+    }
+
+    private function sizes(string $sizes): string
+    {
+        return $sizes === '' ? '' : sprintf(' sizes="%s"', $this->escape($sizes));
+    }
+
+    /**
+     * Size of the largest variant, so browsers can reserve space before the image loads.
+     *
+     * @param int[] $widths
+     *
+     * @return array{width?:int,height?:int}
+     */
+    private function dimensions(string $sourcePath, array $widths): array
+    {
+        [$width, $height] = ImageSize::read($sourcePath);
+        if ($width === 0 || $height === 0) {
+            return [];
+        }
+
+        $shown = $widths === [] ? $width : $this->service->variantWidth($sourcePath, max($widths));
+
+        return ['width' => $shown, 'height' => max(1, (int) round($shown * $height / $width))];
+    }
+
+    /** @param array<string,string|int|null> $attrs */
     private function attributes(array $attrs): string
     {
         $pairs = [];
         foreach ($attrs as $key => $value) {
-            if ($value === null || $value === '') {
+            // An empty alt marks a decorative image. Other empty attributes have no use.
+            if ($value === null || ($value === '' && $key !== 'alt')) {
                 continue;
             }
-            $pairs[] = sprintf('%s="%s"', htmlspecialchars((string) $key, ENT_QUOTES), $this->escape((string) $value));
+            $pairs[] = sprintf('%s="%s"', $this->escape((string) $key), $this->escape((string) $value));
         }
 
         return implode(' ', $pairs);
@@ -85,45 +146,5 @@ final class TagHelper
     private function escape(string $value): string
     {
         return htmlspecialchars($value, ENT_QUOTES);
-    }
-
-    /**
-     * Unescaped srcset. Each entry states the variant's real width, so widths above the source
-     * size collapse into one entry instead of claiming a resolution the file doesn't have.
-     *
-     * @param int[] $widths
-     */
-    private function buildSrcset(string $sourcePath, array $widths, string $format): string
-    {
-        $actualWidths = array_unique(array_map(
-            fn (int $w): int => $this->service->variantWidth($sourcePath, $w),
-            array_filter($widths, static fn (int $w): bool => $w > 0),
-        ));
-
-        $srcsetParts = [];
-        foreach ($actualWidths as $w) {
-            $url = $this->service->ensureUrl($sourcePath, $w, '', $format);
-            $srcsetParts[] = $url . ' ' . $w . 'w';
-        }
-
-        return implode(', ', $srcsetParts);
-    }
-
-    private function fallbackFormat(string $sourcePath): string
-    {
-        $ext = strtolower(pathinfo($sourcePath, PATHINFO_EXTENSION));
-        return match ($ext) {
-            'avif' => 'avif',
-            'webp' => 'webp',
-            'png' => 'png',
-            'jpg', 'jpeg' => 'jpeg',
-            default => 'jpeg',
-        };
-    }
-
-    private function isSvg(string $sourcePath): bool
-    {
-        $ext = strtolower(pathinfo($sourcePath, PATHINFO_EXTENSION));
-        return $ext === 'svg' || $ext === 'svgz';
     }
 }

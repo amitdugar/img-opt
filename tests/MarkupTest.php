@@ -71,4 +71,29 @@ final class MarkupTest extends ImageTestCase
         self::assertStringNotContainsString('"onerror=', $html);
         self::assertStringContainsString('&quot;onerror=', $html);
     }
+
+    public function testDimensionsMatchTheLargestVariant(): void
+    {
+        $helper = new TagHelper($this->service());
+        $source = $this->image('photo.jpg');
+
+        self::assertStringContainsString('width="200" height="100"', $helper->picture($source, [100, 200], 'image/none'));
+        $custom = $helper->picture($source, [100], 'image/none', '100vw', ['width' => 50, 'alt' => '']);
+        self::assertStringContainsString('width="50"', $custom);
+        self::assertStringNotContainsString('height=', $custom);
+        self::assertStringContainsString('alt=""', $custom);
+    }
+
+    public function testBrokenImageDoesNotBreakThePage(): void
+    {
+        file_put_contents($this->public . '/img/bad.jpg', 'junk');
+        $log = ini_set('error_log', '/dev/null');
+        try {
+            $html = (new TagHelper($this->service()))->picture($this->public . '/img/bad.jpg', [100], 'image/none');
+        } finally {
+            ini_set('error_log', (string) $log);
+        }
+
+        self::assertStringContainsString('src="/img/bad.jpg"', $html);
+    }
 }

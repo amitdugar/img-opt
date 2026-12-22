@@ -7,6 +7,7 @@ namespace ImgOpt;
 final class Config
 {
     public const DEFAULT_BREAKPOINTS = [480, 768, 1080, 1440, 1920];
+    public const DEFAULT_MAX_PIXELS = 100_000_000;
 
     public string $cacheRoot;
     public string $publicRoot;
@@ -14,6 +15,10 @@ final class Config
     public array $breakpoints;
     public array $quality; // ['avif' => int, 'webp' => int, 'jpeg' => int, 'png' => int]
     public int $maxWidth;
+    /** Queue missing variants instead of encoding them while rendering markup. */
+    public bool $deferGeneration = false;
+    /** Refuse sources with more pixels than this, as decoding needs memory per pixel (0 = no limit). */
+    public int $maxPixels = self::DEFAULT_MAX_PIXELS;
 
     /**
      * @param array{
@@ -22,7 +27,9 @@ final class Config
      *   cdn_base?:string,
      *   breakpoints?:int[],
      *   quality?:array{avif?:int,webp?:int,jpeg?:int,png?:int},
-     *   max_width?:int
+     *   max_width?:int,
+     *   defer_generation?:bool,
+     *   max_pixels?:int
      * } $options
      */
     public static function fromArray(array $options): self
@@ -43,6 +50,8 @@ final class Config
         ];
 
         $instance->maxWidth = isset($options['max_width']) ? (int) $options['max_width'] : 0;
+        $instance->deferGeneration = (bool) ($options['defer_generation'] ?? false);
+        $instance->maxPixels = (int) ($options['max_pixels'] ?? self::DEFAULT_MAX_PIXELS);
 
         return $instance;
     }

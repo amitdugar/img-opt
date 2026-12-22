@@ -30,7 +30,33 @@ final class ImageSize
         return $orientation >= 5 && $orientation <= 8 ? [$size[1], $size[0]] : [$size[0], $size[1]];
     }
 
-    /** Orientation tag (0x0112) from the first IFD of an EXIF segment; 1 when absent. */
+    /**
+     * Imagick decoder for the file, chosen by its signature. Null if it isn't a known raster image.
+     *
+     * ImageMagick picks a decoder by content. Without this check, a PostScript, SVG or MVG file
+     * uploaded as photo.jpg reaches Ghostscript or another parser that can read local files.
+     */
+    public static function decoder(string $path): ?string
+    {
+        $head = (string) @file_get_contents($path, false, null, 0, 12);
+
+        return match (true) {
+            str_starts_with($head, "\xff\xd8\xff") => 'jpeg',
+            str_starts_with($head, "\x89PNG\r\n\x1a\n") => 'png',
+            str_starts_with($head, 'GIF87a'), str_starts_with($head, 'GIF89a') => 'gif',
+            str_starts_with($head, 'RIFF') && substr($head, 8, 4) === 'WEBP' => 'webp',
+            str_starts_with($head, "II\x2a\0"), str_starts_with($head, "MM\0\x2a") => 'tiff',
+            str_starts_with($head, 'BM') => 'bmp',
+            substr($head, 4, 4) === 'ftyp' => match (substr($head, 8, 4)) {
+                'avif', 'avis' => 'avif',
+                'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1' => 'heic',
+                default => null,
+            },
+            default => null,
+        };
+    }
+
+    /** Orientation tag (0x0112) from the first IFD of an EXIF segment, or 1 when absent. */
     private static function orientation(string $app1): int
     {
         if (!str_starts_with($app1, "Exif\0\0")) {
