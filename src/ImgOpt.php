@@ -18,14 +18,14 @@ final class ImgOpt
     {
         $this->service = $service;
         $this->helper = new TagHelper($service);
-        $this->publicPath = rtrim($publicPath, '/');
+        $this->publicPath = rtrim(Path::canonicalize($publicPath), '/');
         $this->cloudflare = $cloudflare;
         $this->useCloudflare = $useCloudflare;
     }
 
     public static function fromConfig(Config $config, string $publicPath, bool $useCloudflare = false, ?CloudflareImage $cloudflare = null): self
     {
-        $config->publicRoot = rtrim($publicPath, '/');
+        $config->publicRoot = rtrim(Path::canonicalize($publicPath), '/');
         $service = new ImageService($config);
 
         if ($useCloudflare && $cloudflare === null) {
@@ -78,7 +78,7 @@ final class ImgOpt
 
         // Check the public root first: absolute filesystem paths start with a slash as well.
         if ($this->isUnderPublicPath($path)) {
-            return substr($path, strlen($this->publicPath));
+            return substr(Path::canonicalize($path), strlen($this->publicPath));
         }
 
         if ($path[0] === '/') {
@@ -108,6 +108,6 @@ final class ImgOpt
 
     private function isUnderPublicPath(string $path): bool
     {
-        return $this->publicPath !== '' && str_starts_with($path, $this->publicPath . '/');
+        return $this->publicPath !== '' && str_starts_with(Path::canonicalize($path), $this->publicPath . '/');
     }
 }

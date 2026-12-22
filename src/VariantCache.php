@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ImgOpt;
 
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Filesystem\Path;
 
 final class VariantCache
 {
@@ -25,7 +26,7 @@ final class VariantCache
     {
         $this->cacheRoot = rtrim($cacheRoot, '/');
         $this->fs = $fs ?? new Filesystem();
-        $this->baseRoot = rtrim($baseRoot, '/');
+        $this->baseRoot = rtrim(Path::canonicalize($baseRoot), '/');
     }
 
     public function getPath(string $source, int $width, string $format, int $quality): string
@@ -78,7 +79,8 @@ final class VariantCache
 
     private function hash(string $source, int $width, string $format, int $quality): string
     {
-        $mtime = @filemtime($source) ?: 0;
+        // filemtime() contacts the server for some URL schemes, ftp for example.
+        $mtime = str_contains($source, '://') ? 0 : (@filemtime($source) ?: 0);
         $identity = $this->relativeIdentity($source);
         $payload = implode('|', [self::ENCODER_VERSION, $identity, $mtime, $width, strtolower($format), $quality]);
         return substr(sha1($payload), 0, 16);
@@ -90,7 +92,7 @@ final class VariantCache
      */
     private function relativeIdentity(string $source): string
     {
-        $clean = preg_split('/[?#]/', $source, 2)[0] ?? $source;
+        $clean = Path::canonicalize(preg_split('/[?#]/', $source, 2)[0] ?? $source);
         if ($this->baseRoot !== '' && str_starts_with($clean, $this->baseRoot . '/')) {
             return ltrim(substr($clean, strlen($this->baseRoot)), '/');
         }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace ImgOpt;
 
+use Symfony\Component\Filesystem\Path;
+
 final class Config
 {
     public const DEFAULT_BREAKPOINTS = [480, 768, 1080, 1440, 1920];
@@ -35,8 +37,9 @@ final class Config
     public static function fromArray(array $options): self
     {
         $instance = new self();
-        $instance->cacheRoot = rtrim($options['cache_root'] ?? sys_get_temp_dir() . '/img-opt-cache', '/');
-        $instance->publicRoot = rtrim($options['public_root'] ?? '', '/');
+        // One spelling for each root. Otherwise a path such as /app/config/../public never matches.
+        $instance->cacheRoot = rtrim(Path::canonicalize($options['cache_root'] ?? sys_get_temp_dir() . '/img-opt-cache'), '/');
+        $instance->publicRoot = rtrim(Path::canonicalize($options['public_root'] ?? ''), '/');
         $instance->cdnBase = rtrim($options['cdn_base'] ?? '', '/');
         $instance->breakpoints = array_values(array_unique(array_map('intval', $options['breakpoints'] ?? self::DEFAULT_BREAKPOINTS)));
         sort($instance->breakpoints);

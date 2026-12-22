@@ -153,7 +153,7 @@ If your sources are outside the public root, do not use `--prune`. It treats the
 - ImgOpt checks the file signature and accepts JPEG, PNG, GIF, WebP, AVIF, HEIC, TIFF and BMP. It refuses other content, such as a PostScript or SVG file named `photo.jpg`.
 - ImgOpt decodes the first frame of an animation only.
 - `ImgOpt::picture()` throws `InvalidArgumentException` if a path leaves the public root.
-- ImgOpt does not fetch remote URLs. `picture()` emits a plain `<img>` for them.
+- ImgOpt does not open remote URLs. `picture()` emits a plain `<img>` for them.
 - Variants contain no EXIF data, so camera details and GPS positions are not published. Originals keep their EXIF data. With `defer_generation` on, visitors get the original until its variants exist.
 - ImgOpt serves SVG files unchanged. An SVG can contain scripts, so clean SVG uploads before you store them.
 

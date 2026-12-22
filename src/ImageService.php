@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ImgOpt;
 
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Filesystem\Path;
 
 final class ImageService
 {
@@ -33,7 +34,7 @@ final class ImageService
      */
     public function ensureVariant(string $source, int $width, string $acceptHeader = '', ?string $forceFormat = null, bool $force = false): string
     {
-        if ($this->isSvg($source)) {
+        if ($this->isPassthrough($source)) {
             return $source;
         }
 
@@ -163,7 +164,7 @@ final class ImageService
     /** Whether the source is served as it is: SVGs, and remote URLs, which are never fetched. */
     public function isPassthrough(string $source): bool
     {
-        return $this->isSvg($source) || preg_match('#^https?://#i', $source) === 1;
+        return $this->isSvg($source) || str_contains($source, '://');
     }
 
     /** The source's own format, or JPEG if it isn't one we write. */
@@ -196,8 +197,8 @@ final class ImageService
      */
     public function warmedUrl(string $source, int $width, string $acceptHeader = '', ?string $forceFormat = null): ?string
     {
-        // SVGs are served as-is (never cached/generated), so they are always "warm".
-        if ($this->isSvg($source)) {
+        // SVGs and remote URLs are served as they are, so they are always "warm".
+        if ($this->isPassthrough($source)) {
             return $this->publicPath($source);
         }
 
@@ -210,7 +211,7 @@ final class ImageService
      */
     public function variantPath(string $source, int $width, string $acceptHeader = '', ?string $forceFormat = null): string
     {
-        return $this->isSvg($source) ? $source : $this->resolveTarget($source, $width, $acceptHeader, $forceFormat)[0];
+        return $this->isPassthrough($source) ? $source : $this->resolveTarget($source, $width, $acceptHeader, $forceFormat)[0];
     }
 
     /**
@@ -293,6 +294,7 @@ final class ImageService
             return $absolutePath;
         }
 
+        $absolutePath = Path::canonicalize($absolutePath);
         if ($publicRoot !== '' && str_starts_with($absolutePath, $publicRoot . '/')) {
             $web = '/' . ltrim(substr($absolutePath, strlen($publicRoot)), '/');
             return $cdnBase !== '' ? $cdnBase . $web : $web;
